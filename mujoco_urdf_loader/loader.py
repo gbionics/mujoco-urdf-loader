@@ -54,6 +54,11 @@ class ForceTorqueSensorCfg:
     Configuration for a force/torque sensor.
 
     Defaults are taken from https://mujoco.readthedocs.io/en/latest/modeling.html#sensors.
+
+    ``joint`` can be a movable joint or a URDF fixed joint. For a fixed joint
+    (the usual way FT sensors are modeled in URDF, splitting a link in two), the
+    child link is kept as a separate MuJoCo body instead of being merged into its
+    parent, so the sensor measures the wrench transmitted across the fixed joint.
     """
 
     joint: str
@@ -123,6 +128,9 @@ class URDFtoMuJoCoLoader:
         normalized_cfg = self._normalize_cfg(cfg)
 
         self.mjcf = mjcf
+        # Map from URDF fixed joint name to the MJCF body of its child link, for
+        # fixed joints kept unfused (e.g. to host force/torque sensors).
+        self.fixed_joint_child_bodies = {}
         self.observed_joints = normalized_cfg.observed_joints
         self.actuated_joints = normalized_cfg.actuated_joints
 
@@ -367,9 +375,15 @@ class URDFtoMuJoCoLoader:
         """
         normalized_cfg = URDFtoMuJoCoLoader._normalize_cfg(cfg)
 
+        # Fixed joints hosting a force/torque sensor must survive both the
+        # iDynTree model reduction and the MuJoCo static-body fusion.
+        ft_fixed_joints = URDFtoMuJoCoLoader.get_force_torque_fixed_joints(
+            ET.parse(urdf_path).getroot(), normalized_cfg.force_torque_sensors_cfg
+        )
+
         urdf_string = URDFtoMuJoCoLoader.simplify_urdf(
             urdf_path,
-            normalized_cfg.observed_joints,
+            normalized_cfg.observed_joints + list(ft_fixed_joints),
             None,
             None,
         )
@@ -391,7 +405,9 @@ class URDFtoMuJoCoLoader:
             )
 
         urdf_for_mjcf = add_mujoco_element(reduced_urdf, mesh_path)
-        mjcf = load_urdf_into_mjcf(urdf_for_mjcf)
+        mjcf = load_urdf_into_mjcf(
+            urdf_for_mjcf, static_bodies_to_keep=list(ft_fixed_joints.values())
+        )
         mjcf = separate_left_right_collision_groups(mjcf)
 
         # Convert placeholder hinge joints to MuJoCo ball joints
@@ -429,6 +445,7 @@ class URDFtoMuJoCoLoader:
         )
 
         loader = URDFtoMuJoCoLoader(mjcf, mjcf_cfg)
+        loader.fixed_joint_child_bodies = ft_fixed_joints
         loader.set_armature(mjcf_cfg.armature)
         loader.add_sites_for_missing_joints(missing_joint_sites)
         loader.add_framequat_sensors(mjcf_cfg.framequat_sensors_cfg)
@@ -552,7 +569,44 @@ class URDFtoMuJoCoLoader:
 
         for sensor_cfg in force_torque_sensors_cfg:
             normalized_cfg = self._normalize_force_torque_sensor_cfg(sensor_cfg)
-            add_force_torque_sensor(self.mjcf, **dataclasses.asdict(normalized_cfg))
+            add_force_torque_sensor(
+                self.mjcf,
+                **dataclasses.asdict(normalized_cfg),
+                body=self.fixed_joint_child_bodies.get(normalized_cfg.joint),
+            )
+
+    @staticmethod
+    def get_force_torque_fixed_joints(
+        robot_urdf: ET.Element,
+        force_torque_sensors_cfg: Union[
+            None, List[Union[ForceTorqueSensorCfg, Dict[str, Any]]]
+        ] = None,
+    ) -> Dict[str, str]:
+        """Return the URDF fixed joints used by force/torque sensors.
+
+        Args:
+            robot_urdf (ET.Element): The URDF root element.
+            force_torque_sensors_cfg: The force/torque sensor configurations.
+
+        Returns:
+            Dict[str, str]: Map from fixed joint name to its child link name.
+        """
+        if not force_torque_sensors_cfg:
+            return {}
+
+        fixed_joints = {
+            joint.attrib["name"]: joint.find("child").attrib["link"]
+            for joint in robot_urdf.findall("joint")
+            if joint.attrib.get("type") == "fixed"
+        }
+        ft_fixed_joints = {}
+        for sensor_cfg in force_torque_sensors_cfg:
+            joint = URDFtoMuJoCoLoader._normalize_force_torque_sensor_cfg(
+                sensor_cfg
+            ).joint
+            if joint in fixed_joints:
+                ft_fixed_joints[joint] = fixed_joints[joint]
+        return ft_fixed_joints
 
     @staticmethod
     def _normalize_camera_cfg(

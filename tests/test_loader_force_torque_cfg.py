@@ -111,6 +111,33 @@ def test_add_force_torque_sensors_accepts_dict_with_optional_fields():
     assert model is not None
 
 
+def test_add_force_torque_sensors_places_site_in_the_body_of_a_nested_joint():
+    mjcf = ET.fromstring(
+        """
+        <mujoco model="test_model">
+            <worldbody>
+                <body name="parent">
+                    <inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+                    <joint name="parent_joint" type="hinge"/>
+                    <body name="child">
+                        <inertial pos="0 0 0" mass="1" diaginertia="1 1 1"/>
+                        <joint name="child_joint" type="hinge"/>
+                    </body>
+                </body>
+            </worldbody>
+        </mujoco>
+        """
+    )
+    loader = URDFtoMuJoCoLoader(mjcf, URDFtoMuJoCoLoaderCfg(observed_joints=[]))
+
+    loader.add_force_torque_sensors([ForceTorqueSensorCfg(joint="child_joint")])
+
+    child = loader.mjcf.find(".//body[@name='child']")
+    parent = loader.mjcf.find(".//body[@name='parent']")
+    assert child.find("./site[@name='child_joint_ft_site']") is not None
+    assert parent.find("./site[@name='child_joint_ft_site']") is None
+
+
 def test_add_force_torque_sensors_raises_on_missing_required_fields():
     loader = URDFtoMuJoCoLoader(
         _make_empty_mjcf(), URDFtoMuJoCoLoaderCfg(observed_joints=[])

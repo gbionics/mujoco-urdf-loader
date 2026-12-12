@@ -749,6 +749,7 @@ def add_force_torque_sensor(
     sensor_name: Optional[str] = None,
     noise: Optional[float] = None,
     cutoff_frequency: Optional[int] = None,
+    body: Optional[str] = None,
 ) -> ET.Element:
     """
     Add a force/torque sensor to a site of a body at a given joint location.
@@ -759,21 +760,34 @@ def add_force_torque_sensor(
         sensor_name (str): Base name for sensors.
         noise (float): Sensor noise standard deviation.
         cutoff_frequency (int): Cutoff frequency in Hz.
+        body (str): Name of the child body of the joint. Required when the joint
+            is a URDF fixed joint, which has no joint element in the MJCF. The
+            body must not have been fused into its parent.
     """
     # Check if there already is a sensor element in the mjcf
     sensors = mjcf.find(".//sensor")
     if sensors is None:
         sensors = ET.SubElement(mjcf, "sensor")
 
-    # Find the body containing the joint
-    body_with_joint = next(
-        (
-            body
-            for body in mjcf.findall(".//body")
-            if body.find(f".//joint[@name='{joint}']") is not None
-        ),
-        None,
-    )
+    if body is not None:
+        # Fixed joint: the sensor sits at the origin of the child body, which
+        # coincides with the fixed joint frame.
+        body_with_joint = mjcf.find(f".//body[@name='{body}']")
+        if body_with_joint is None:
+            raise ValueError(
+                f"Body {body} (child of fixed joint {joint}) not found. "
+                "It may have been fused into its parent."
+            )
+    else:
+        # Find the body containing the joint
+        body_with_joint = next(
+            (
+                candidate
+                for candidate in mjcf.findall(".//body")
+                if candidate.find(f"./joint[@name='{joint}']") is not None
+            ),
+            None,
+        )
 
     if body_with_joint is None:
         raise ValueError(f"Joint {joint} not found in any body.")
