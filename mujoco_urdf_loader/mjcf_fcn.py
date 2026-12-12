@@ -770,7 +770,7 @@ def add_force_torque_sensor(
         (
             body
             for body in mjcf.findall(".//body")
-            if body.find(f".//joint[@name='{joint}']") is not None
+            if body.find(f"./joint[@name='{joint}']") is not None
         ),
         None,
     )
