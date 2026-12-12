@@ -39,6 +39,8 @@ You can configure one or more frame quaternion sensors directly from `URDFtoMuJo
 * `objtype`
 * `name`
 
+Force/torque sensors are configured via the `force_torque_sensors_cfg` field, with a list of `ForceTorqueSensorCfg` objects. The `joint` of each sensor can be a movable joint or a URDF fixed joint. URDF models usually describe an FT sensor as a fixed joint splitting a link in two (e.g. `l_arm_ft_sensor` in ergoCub). In that case the child link is kept as a separate MuJoCo body instead of being merged into its parent, and the sensor measures the wrench that the parent applies to the child across the fixed joint, expressed in the child link frame.
+
 All examples load the `package://ergoCub/robots/ergoCubSN001/model.urdf` model, convert it to MJCF format, save the resulting file, and then display the model in a simple MuJoCo viewer window.
 
 ### Codebase Structure
